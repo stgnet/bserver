@@ -341,10 +341,14 @@ func (m *virtualHostMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if st, err := os.Stat(root); err != nil || !st.IsDir() {
 		// Base domains (single dot, e.g. "b-haven.net") and IP addresses
 		// fall through to default so that any domain pointed at this server
-		// gets content. Subdomains (multiple dots) are only allowed if they
-		// match a known vhost, to reject bogus deeply-nested scanner domains.
-		isIP := net.ParseIP(host) != nil
-		if !isIP && strings.Count(host, ".") > 1 && !isKnownVhost(host, m.cfg.Base) {
+		// gets content. A subdomain (multiple dots) is served only when it
+		// has its own vhost directory or symlink; otherwise it is refused
+		// with a fixed plain-text 421 — no render, no cache entry. Serving
+		// default content for any subdomain of a known vhost let a
+		// subdomain-guessing scanner (Dec 19 alert: 1,513 invented
+		// hostnames in two hours) force a multi-second render per page per
+		// hostname, each cached under its own host key.
+		if net.ParseIP(host) == nil && strings.Count(host, ".") > 1 {
 			http.Error(w, "Misdirected Request", http.StatusMisdirectedRequest)
 			return
 		}
@@ -2146,57 +2150,24 @@ func isPublicDomain(host string) bool {
 	return true
 }
 
-// isKnownVhost returns true if the domain has a matching virtual host
-// directory under the base www path, or is exactly one subdomain level
-// deeper than a known vhost. This allows, for example, www.example.com
-// and api.example.com to work when only www/example.com exists, while
-// rejecting deeply nested bogus domains like a.b.c.d.example.com.
-// certAllowed reports whether to obtain a Let's Encrypt certificate for
-// host. It is intentionally stricter than isKnownVhost: a cert is issued
-// only for a hostname that has its own vhost directory, or its "www."
-// alias of one. isKnownVhost also treats any single subdomain of a vhost
-// as known so it can serve that content from the parent dir — but issuing
-// a cert per such name let scanner traffic (e.g. random.example.com when
-// www/example.com exists) drive one Let's Encrypt order each and exhaust
-// the 50-certs-per-registered-domain weekly limit. Content still serves
-// for those names; they just fall back to a self-signed cert.
-func certAllowed(host, base string) bool {
-	host = strings.ToLower(host)
-	dir := filepath.Join(base, host)
-	if st, err := os.Stat(dir); err == nil && st.IsDir() {
-		return true
-	}
-	if rest, ok := strings.CutPrefix(host, "www."); ok && rest != "" {
-		dir = filepath.Join(base, rest)
-		if st, err := os.Stat(dir); err == nil && st.IsDir() {
-			return true
-		}
-	}
-	return false
+// isKnownVhost reports whether host has its own virtual host directory
+// (or a symlink to one) under the base www path. Only an exact match
+// counts: no "www." or other subdomain of a vhost is implied. To serve an
+// alias, symlink it (cd www && ln -s example.com www.example.com).
+func isKnownVhost(serverName, base string) bool {
+	dir := filepath.Join(base, strings.ToLower(serverName))
+	st, err := os.Stat(dir)
+	return err == nil && st.IsDir()
 }
 
-func isKnownVhost(serverName, base string) bool {
-	host := strings.ToLower(serverName)
-
-	// Direct match: www/<host> exists as a directory
-	dir := filepath.Join(base, host)
-	if st, err := os.Stat(dir); err == nil && st.IsDir() {
-		return true
-	}
-
-	// One level up: strip the first label and check the parent domain.
-	// This allows www.example.com when www/example.com exists.
-	if dot := strings.IndexByte(host, '.'); dot >= 0 {
-		parent := host[dot+1:]
-		if parent != "" {
-			dir = filepath.Join(base, parent)
-			if st, err := os.Stat(dir); err == nil && st.IsDir() {
-				return true
-			}
-		}
-	}
-
-	return false
+// certAllowed reports whether to obtain a Let's Encrypt certificate for
+// host: only for a hostname that has its own vhost directory. Anything
+// else is an SNI a scanner can invent (e.g. random.example.com when
+// www/example.com exists); issuing a cert per such name drove one Let's
+// Encrypt order each and exhausted the 50-certs-per-registered-domain
+// weekly limit. Those names get a self-signed cert and a 421.
+func certAllowed(host, base string) bool {
+	return isKnownVhost(host, base)
 }
 
 // dropPrivileges attempts to drop to the 'nobody' user after binding

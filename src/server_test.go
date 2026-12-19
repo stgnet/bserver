@@ -69,20 +69,25 @@ func TestHandleMarkdownRendersHTML(t *testing.T) {
 	}
 }
 
-func TestKnownVhostFallsBackToDefault(t *testing.T) {
+func TestSubdomainWithoutVhostDirRejects(t *testing.T) {
 	base, _ := os.Getwd()
 	mux := newTestMux(t, filepath.Join(base, "www"))
 
-	// "www.default" is one subdomain deeper than the "default" vhost
-	// directory, so it's a known vhost and should fall back to default/
-	req := httptest.NewRequest("GET", "/", nil)
-	req.Host = "www.default"
-	w := httptest.NewRecorder()
-	mux.ServeHTTP(w, req)
+	// A subdomain of an existing vhost directory ("default") has no
+	// directory of its own, so it must get the fixed 421 rather than a
+	// rendered page from default/.
+	for _, host := range []string{"www.a.default", "api.a.default"} {
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Host = host
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
 
-	resp := w.Result()
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("status = %d, want %d (known vhost should fall back to default/)", resp.StatusCode, http.StatusOK)
+		if w.Code != http.StatusMisdirectedRequest {
+			t.Errorf("%s: status = %d, want %d", host, w.Code, http.StatusMisdirectedRequest)
+		}
+		if body := w.Body.String(); strings.Contains(body, "<html") || len(body) > 100 {
+			t.Errorf("%s: expected short static body, got %d bytes", host, len(body))
+		}
 	}
 }
 
@@ -449,8 +454,8 @@ func TestCertAllowed(t *testing.T) {
 		{"example.com", true, "exact base-domain dir"},
 		{"app.example.com", true, "exact subdomain dir"},
 		{"Example.COM", true, "case insensitive"},
-		{"www.example.com", true, "www. alias of a dir"},
-		{"www.app.example.com", true, "www. alias of a subdomain dir"},
+		{"www.example.com", false, "www. of a dir, no dir of its own"},
+		{"www.app.example.com", false, "www. of a subdomain dir, no dir of its own"},
 		// The exhaustion cases: subdomains of a served base domain that
 		// have no dir of their own must NOT trigger Let's Encrypt.
 		{"scan1.example.com", false, "scanner subdomain, no dir"},
@@ -571,12 +576,10 @@ func TestIsKnownVhost(t *testing.T) {
 		{"bar.org", true, "exact vhost match"},
 		{"Example.COM", true, "case insensitive match"},
 
-		// One level deeper (allowed)
-		{"www.example.com", true, "www prefix"},
-		{"api.example.com", true, "subdomain of vhost"},
-		{"m.bar.org", true, "subdomain of vhost"},
-
-		// Two or more levels deeper (rejected)
+		// Subdomains without their own directory (rejected)
+		{"www.example.com", false, "www prefix, no dir"},
+		{"api.example.com", false, "subdomain of vhost, no dir"},
+		{"m.bar.org", false, "subdomain of vhost, no dir"},
 		{"a.b.example.com", false, "two levels deep"},
 		{"x.y.z.example.com", false, "three levels deep"},
 		{"update.update.update.m.example.com", false, "many levels deep"},
@@ -603,8 +606,12 @@ func TestIsKnownVhostSymlink(t *testing.T) {
 	if !isKnownVhost("mysite.com", tmpDir) {
 		t.Error("isKnownVhost should follow symlinks")
 	}
+	if isKnownVhost("www.mysite.com", tmpDir) {
+		t.Error("isKnownVhost should not imply a www. alias of a symlinked vhost")
+	}
+	os.Symlink(filepath.Join(tmpDir, "default"), filepath.Join(tmpDir, "www.mysite.com"))
 	if !isKnownVhost("www.mysite.com", tmpDir) {
-		t.Error("isKnownVhost should allow one level above symlinked vhost")
+		t.Error("isKnownVhost should accept an explicitly symlinked www. alias")
 	}
 }
 

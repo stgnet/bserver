@@ -13,29 +13,26 @@ to a domain.
 
 1. **Direct match** — if `www/<hostname>` exists as a directory (or symlink),
    the request is served from there.
-2. **Known vhost fallback** — if the hostname is one subdomain deeper than a
-   known vhost directory (e.g., `www.example.com` when `www/example.com`
-   exists), the request is served from `www/default`.
-3. **Unknown domain rejection** — if the hostname doesn't match any vhost
-   directory and isn't one subdomain deeper than one, the server responds
-   with `421 Misdirected Request`. The request is not served.
+2. **Base domain or IP fallback** — a bare base domain (one dot, e.g.
+   `example.net`) or an IP address with no directory of its own is served
+   from `www/default`, so any domain pointed at the server gets content.
+3. **Unknown subdomain rejection** — a subdomain (two or more dots) with no
+   directory of its own gets a plain-text `421 Misdirected Request`. Nothing
+   is rendered or cached for it.
 
-This means `www.example.com` and `api.example.com` automatically work when
-you create `www/example.com`, but deeply nested bogus domains like
-`update.update.update.m.example.com` are rejected immediately.
-
-For domains that need more than one level of subdomains, create a symlink:
+Nothing is implied from a parent domain: creating `www/example.com` does
+**not** make `www.example.com` or `api.example.com` work. This is
+deliberate — scanners guess subdomains by the thousand, and serving each
+guess a rendered page costs CPU and cache memory. To serve an alias, create
+a symlink:
 ```
-cd www && ln -s example.com deep.sub.example.com
+cd www && ln -s example.com www.example.com
 ```
 
 ### The `default` Directory
 
-The `www/default` directory serves as a fallback for known vhosts that don't
-have their own directory. For example, if `www/example.com` exists and
-someone visits `www.example.com`, the request is served from `www/default`
-(since `www/www.example.com` doesn't exist, but `www.example.com` is one
-level deeper than the known `example.com` vhost).
+The `www/default` directory is the fallback for base domains and IP
+addresses that don't have their own directory.
 
 If the `default` directory doesn't exist, requests that would fall back to
 it receive a `404 Not Found`.
@@ -196,15 +193,10 @@ restricted to known virtual hosts.
 
 ### Which Domains Get Let's Encrypt Certificates
 
-A domain qualifies for a Let's Encrypt certificate only if it passes the
-same known-vhost check used for request routing:
-
-1. **Direct match** — a directory exists at `www/<domain>` (e.g., `www/example.com`)
-2. **One subdomain deeper** — the parent domain has a directory (e.g.,
-   `www.example.com` works when `www/example.com` exists)
-
-Deeply nested bogus domains like `a.b.c.d.example.com` are rejected without
-contacting Let's Encrypt.
+A domain qualifies for a Let's Encrypt certificate only if a directory (or
+symlink) exists at `www/<domain>` (e.g., `www/example.com`). Subdomains of
+it, including `www.`, need their own directory or symlink. Anything else is
+answered with a self-signed certificate without contacting Let's Encrypt.
 
 ### Domains Without a Virtual Host
 

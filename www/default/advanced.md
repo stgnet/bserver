@@ -26,11 +26,10 @@ www/
 
 When a request comes in for `example.com`, bserver looks for content in
 `www/example.com/`. The `default/` directory serves as the fallback for
-any host that doesn't have its own directory.
+a base domain or IP address that doesn't have its own directory.
 
-Subdomains one level deeper than a known vhost (e.g. `www.example.com`,
-`api.example.com` when `www/example.com` exists) are also accepted and
-fall through to `default/`. Anything deeper is rejected with `421
+A subdomain (e.g. `www.example.com`, `api.example.com`) is served only if
+it has its own directory or symlink; otherwise it is rejected with `421
 Misdirected Request` — see [Server Features](/features) for the details
 of vhost resolution and how this protects Let's Encrypt rate limits.
 
